@@ -103,6 +103,8 @@ process.dispJetTable = cms.EDProducer("DispJetTableProducer",
     secondaryVertex = cms.InputTag("displacedInclusiveSecondaryVertices")
 )
 
+# needed by DispJetTableProducer for the DispVtx track impact parameters (vtx_tracksignedIP*, *_pv, *_dvflight)
+process.load("TrackingTools.TransientTrack.TransientTrackBuilder_cfi")
 process.load('PhysicsTools.EXOnanoAOD.displacedInclusiveVertexing_cff')
 process.nanoAOD_step += process.displacedInclusiveVertexing
 process.nanoAOD_step += process.dispJetTable

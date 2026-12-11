@@ -105,6 +105,8 @@ process.dispJetTable = cms.EDProducer("DispJetTableProducer",
     secondaryVertex = cms.InputTag("displacedInclusiveSecondaryVertices")
 )
 
+# needed by DispJetTableProducer for the DispVtx track impact parameters (vtx_tracksignedIP*, *_pv, *_dvflight)
+process.load("TrackingTools.TransientTrack.TransientTrackBuilder_cfi")
 process.load('PhysicsTools.EXOnanoAOD.displacedInclusiveVertexing_cff')
 process.nanoAOD_step += process.displacedInclusiveVertexing
 process.nanoAOD_step += process.dispJetTable
@@ -125,6 +127,10 @@ from PhysicsTools.NanoAOD.nano_cff import nanoAOD_customizeCommon
 
 #call to customisation function nanoAOD_customizeCommon imported from PhysicsTools.NanoAOD.nano_cff
 process = nanoAOD_customizeCommon(process)
+
+# GenPart extension: vx, vy, vz, px, py, pz at full precision (as in the DisplacedJet branch)
+from PhysicsTools.EXOnanoAOD.custom_genpartExtended_cff import add_genpartTables
+process = add_genpartTables(process)
 
 # End of customisation functions
 

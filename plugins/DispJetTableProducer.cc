@@ -57,6 +57,7 @@ protected:
    edm::EDGetTokenT<std::vector<pat::Jet> > jetTag_;
    edm::EDGetTokenT<reco::VertexCollection> vtxTag_;
    edm::EDGetTokenT<reco::VertexCollection> secVtxTag_;
+   edm::ESGetToken<TransientTrackBuilder, TransientTrackRecord> ttbToken_;
    
    std::vector<int> el_idx;
    std::vector<bool> el_lIVF_match;
@@ -95,6 +96,13 @@ protected:
    std::vector<float> vtx_x, vtx_y, vtx_z, vtx_cx, vtx_cy, vtx_cz, vtx_chi2, vtx_pt, vtx_eta, vtx_phi, vtx_E, vtx_mass;
    std::vector<int> vtx_trackcharge, vtx_trackvtxid;
    std::vector<float> vtx_trackpt, vtx_tracketa, vtx_trackphi, vtx_trackE, vtx_trackdxy, vtx_trackdz;
+   // impact parameters of the DispVtx tracks:
+   //   tracksigned*  w.r.t. the displaced vertex, signed along the track momentum (2022 definition)
+   //   *_pv          w.r.t. the primary vertex PV[0], signed along the PV->DV flight direction
+   //   *_dvflight    w.r.t. the displaced vertex, signed along the PV->DV flight direction
+   std::vector<float> vtx_tracksignedIP2D, vtx_tracksignedIP2Dsig, vtx_tracksignedIP3D, vtx_tracksignedIP3Dsig;
+   std::vector<float> vtx_trackIP2D_pv, vtx_trackIP2Dsig_pv, vtx_trackIP3D_pv, vtx_trackIP3Dsig_pv;
+   std::vector<float> vtx_trackIP2D_dvflight, vtx_trackIP2Dsig_dvflight, vtx_trackIP3D_dvflight, vtx_trackIP3Dsig_dvflight;
   
 public:
   DispJetTableProducer(edm::ParameterSet const& params)
@@ -104,7 +112,8 @@ public:
      muonTag_(consumes<std::vector<pat::Muon>>(params.getParameter<edm::InputTag>("muons"))),
      jetTag_(consumes<std::vector<pat::Jet>>(params.getParameter<edm::InputTag>("jets"))),
      vtxTag_(consumes<reco::VertexCollection>(params.getParameter<edm::InputTag>("primaryVertex"))),
-     secVtxTag_(consumes<reco::VertexCollection>(params.getParameter<edm::InputTag>("secondaryVertex"))) {
+     secVtxTag_(consumes<reco::VertexCollection>(params.getParameter<edm::InputTag>("secondaryVertex"))),
+     ttbToken_(esConsumes(edm::ESInputTag("", "TransientTrackBuilder"))) {
     produces<nanoaod::FlatTable>("DispJetElectron");
     produces<nanoaod::FlatTable>("DispJetElectronVtx");
     produces<nanoaod::FlatTable>("DispJetElectronTrk");
@@ -138,6 +147,8 @@ public:
      
      edm::Handle<reco::VertexCollection> secondaryVertexHandle;
      iEvent.getByToken(secVtxTag_, secondaryVertexHandle);
+
+     const TransientTrackBuilder& theB = iSetup.getData(ttbToken_);
      
      const auto& pv = primaryVertexHandle->at(0);
      GlobalPoint primaryVertex(pv.x(), pv.y(), pv.z());
@@ -186,6 +197,9 @@ public:
      
      vtx_trackcharge.clear(); vtx_trackvtxid.clear();
      vtx_trackpt.clear(); vtx_tracketa.clear(); vtx_trackphi.clear(); vtx_trackE.clear(); vtx_trackdxy.clear(); vtx_trackdz.clear();
+     vtx_tracksignedIP2D.clear(); vtx_tracksignedIP2Dsig.clear(); vtx_tracksignedIP3D.clear(); vtx_tracksignedIP3Dsig.clear();
+     vtx_trackIP2D_pv.clear(); vtx_trackIP2Dsig_pv.clear(); vtx_trackIP3D_pv.clear(); vtx_trackIP3Dsig_pv.clear();
+     vtx_trackIP2D_dvflight.clear(); vtx_trackIP2Dsig_dvflight.clear(); vtx_trackIP3D_dvflight.clear(); vtx_trackIP3Dsig_dvflight.clear();
      
      int ntrack_max = 100;
      int nElectronsSel = 0;
@@ -407,6 +421,9 @@ public:
        vtx_phi.push_back(vtx.p4().phi());
        vtx_E.push_back(vtx.p4().energy());
        vtx_mass.push_back(vtx.p4().mass());
+
+       // flight direction PV -> DV, used to sign the *_pv and *_dvflight impact parameters
+       const GlobalVector flightDir(vtx.x() - pv.x(), vtx.y() - pv.y(), vtx.z() - pv.z());
 	      
        vtx_ntracks.push_back(0);
        for(reco::Vertex::trackRef_iterator vtxTrackref = vtx.tracks_begin(); vtxTrackref != vtx.tracks_end(); vtxTrackref++) {
@@ -419,9 +436,38 @@ public:
 	 vtx_trackcharge.push_back(vtxTrack->charge());
 	 vtx_trackdxy.push_back(std::abs(vtxTrack->dxy(pv.position())));
 	 vtx_trackdz.push_back(std::abs(vtxTrack->dz(pv.position())));
+
+	 const reco::TransientTrack trk = theB.build(vtxTrack);
+	 const GlobalVector trackDir(vtxTrack->px(), vtxTrack->py(), vtxTrack->pz());
+
+	 // w.r.t. the displaced vertex, signed along the track momentum (2022 definition)
+	 const auto ip2d_dv = IPTools::signedTransverseImpactParameter(trk, trackDir, vtx);
+	 const auto ip3d_dv = IPTools::signedImpactParameter3D(trk, trackDir, vtx);
+	 vtx_tracksignedIP2D.push_back(ip2d_dv.first ? ip2d_dv.second.value() : -999.f);
+	 vtx_tracksignedIP2Dsig.push_back(ip2d_dv.first ? ip2d_dv.second.significance() : -999.f);
+	 vtx_tracksignedIP3D.push_back(ip3d_dv.first ? ip3d_dv.second.value() : -999.f);
+	 vtx_tracksignedIP3Dsig.push_back(ip3d_dv.first ? ip3d_dv.second.significance() : -999.f);
+
+	 // w.r.t. the primary vertex, signed along the PV -> DV flight direction
+	 const auto ip2d_pv = IPTools::signedTransverseImpactParameter(trk, flightDir, pv);
+	 const auto ip3d_pv = IPTools::signedImpactParameter3D(trk, flightDir, pv);
+	 vtx_trackIP2D_pv.push_back(ip2d_pv.first ? ip2d_pv.second.value() : -999.f);
+	 vtx_trackIP2Dsig_pv.push_back(ip2d_pv.first ? ip2d_pv.second.significance() : -999.f);
+	 vtx_trackIP3D_pv.push_back(ip3d_pv.first ? ip3d_pv.second.value() : -999.f);
+	 vtx_trackIP3Dsig_pv.push_back(ip3d_pv.first ? ip3d_pv.second.significance() : -999.f);
+
+	 // w.r.t. the displaced vertex, signed along the PV -> DV flight direction
+	 const auto ip2d_dvf = IPTools::signedTransverseImpactParameter(trk, flightDir, vtx);
+	 const auto ip3d_dvf = IPTools::signedImpactParameter3D(trk, flightDir, vtx);
+	 vtx_trackIP2D_dvflight.push_back(ip2d_dvf.first ? ip2d_dvf.second.value() : -999.f);
+	 vtx_trackIP2Dsig_dvflight.push_back(ip2d_dvf.first ? ip2d_dvf.second.significance() : -999.f);
+	 vtx_trackIP3D_dvflight.push_back(ip3d_dvf.first ? ip3d_dvf.second.value() : -999.f);
+	 vtx_trackIP3Dsig_dvflight.push_back(ip3d_dvf.first ? ip3d_dvf.second.significance() : -999.f);
+
 	 vtx_trackvtxid.push_back(nVtx);
 	 vtx_ntracks.back()++;
        }
+       nVtx++;   // next displaced vertex gets the next index
      }
      
      //     auto dispJetElectronTab = std::make_unique<nanoaod::FlatTable>(nElectronsSel, "DispJetElectron", false, false);
@@ -581,6 +627,18 @@ public:
      dispVtxTracksTab->addColumn<float>("vtx_trackdxy", vtx_trackdxy, "");
      dispVtxTracksTab->addColumn<float>("vtx_trackdz", vtx_trackdz, "");
      dispVtxTracksTab->addColumn<int>("vtx_trackvtxid", vtx_trackvtxid, "");     
+     dispVtxTracksTab->addColumn<float>("vtx_tracksignedIP2D", vtx_tracksignedIP2D, "signed transverse IP w.r.t. the displaced vertex, sign along the track momentum (cm)");
+     dispVtxTracksTab->addColumn<float>("vtx_tracksignedIP2Dsig", vtx_tracksignedIP2Dsig, "significance of vtx_tracksignedIP2D");
+     dispVtxTracksTab->addColumn<float>("vtx_tracksignedIP3D", vtx_tracksignedIP3D, "signed 3D IP w.r.t. the displaced vertex, sign along the track momentum (cm)");
+     dispVtxTracksTab->addColumn<float>("vtx_tracksignedIP3Dsig", vtx_tracksignedIP3Dsig, "significance of vtx_tracksignedIP3D");
+     dispVtxTracksTab->addColumn<float>("vtx_trackIP2D_pv", vtx_trackIP2D_pv, "signed transverse IP w.r.t. PV[0], sign along the PV->DV flight direction (cm)");
+     dispVtxTracksTab->addColumn<float>("vtx_trackIP2Dsig_pv", vtx_trackIP2Dsig_pv, "significance of vtx_trackIP2D_pv");
+     dispVtxTracksTab->addColumn<float>("vtx_trackIP3D_pv", vtx_trackIP3D_pv, "signed 3D IP w.r.t. PV[0], sign along the PV->DV flight direction (cm)");
+     dispVtxTracksTab->addColumn<float>("vtx_trackIP3Dsig_pv", vtx_trackIP3Dsig_pv, "significance of vtx_trackIP3D_pv");
+     dispVtxTracksTab->addColumn<float>("vtx_trackIP2D_dvflight", vtx_trackIP2D_dvflight, "signed transverse IP w.r.t. the displaced vertex, sign along the PV->DV flight direction (cm)");
+     dispVtxTracksTab->addColumn<float>("vtx_trackIP2Dsig_dvflight", vtx_trackIP2Dsig_dvflight, "significance of vtx_trackIP2D_dvflight");
+     dispVtxTracksTab->addColumn<float>("vtx_trackIP3D_dvflight", vtx_trackIP3D_dvflight, "signed 3D IP w.r.t. the displaced vertex, sign along the PV->DV flight direction (cm)");
+     dispVtxTracksTab->addColumn<float>("vtx_trackIP3Dsig_dvflight", vtx_trackIP3Dsig_dvflight, "significance of vtx_trackIP3D_dvflight");
      
      iEvent.put(std::move(dispJetElectronTab), "DispJetElectron");
      iEvent.put(std::move(dispJetElectronVtxTab), "DispJetElectronVtx");
